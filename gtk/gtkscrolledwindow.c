@@ -1284,11 +1284,107 @@ check_update_scrollbar_proximity (GtkScrolledWindow *sw,
   return indicator_close;
 }
 
+typedef struct {
+    gchar *name;       /* lowercased program name, e.g. "mousepad" */
+    gdouble v_unit;    /* vertical scroll_unit */
+    gdouble h_unit;    /* horizontal scroll_unit */
+} ScrollUnitOverride;
+
+static GPtrArray *scroll_unit_overrides = NULL;
+static gsize scroll_unit_once = 0;
+
+static void init_scroll_unit_overrides (void) {
+    const gchar *env = g_getenv("GTK_SCROLL_UNITS");
+    gchar **entries;
+
+    scroll_unit_overrides = g_ptr_array_new();
+
+    if (!env || !*env) {
+        return;
+    }
+
+    entries = g_strsplit(env, ",", -1);
+    for (gint i = 0; entries[i] != NULL; i++) {
+        gchar *entry = g_strstrip(entries[i]);
+        gchar *eq = strchr(entry, '=');
+        if (!eq) {
+            continue;
+        }
+
+        *eq = '\0';
+        gchar *app = g_ascii_strdown(g_strstrip(entry), -1);
+        gchar *val_str = g_strstrip(eq + 1);
+
+        gchar *colon = strchr(val_str, ':');
+        gdouble v_val = 0.0;
+        gdouble h_val = 0.0;
+
+        if (colon) {
+            *colon = '\0';
+            v_val = g_ascii_strtod(g_strstrip(val_str), NULL);
+            h_val = g_ascii_strtod(g_strstrip(colon + 1), NULL);
+        }
+        else {
+            v_val = g_ascii_strtod(val_str, NULL);
+            h_val = v_val;
+        }
+
+        if (v_val > 0.0 || h_val > 0.0) {
+            ScrollUnitOverride *item = g_new0(ScrollUnitOverride, 1);
+            item->name = app;
+            item->v_unit = v_val;
+            item->h_unit = h_val;
+            g_ptr_array_add(scroll_unit_overrides, item);
+        }
+        else {
+            g_free(app);
+        }
+    }
+    g_strfreev(entries);
+}
+
+static gboolean lookup_scroll_unit_override (GtkOrientation orientation, gdouble *out_unit) {
+    const gchar *prg;
+    gchar *prg_lower;
+
+    if (g_once_init_enter(&scroll_unit_once)) {
+        init_scroll_unit_overrides();
+        g_once_init_leave(&scroll_unit_once, 1);
+    }
+
+    if (!scroll_unit_overrides || scroll_unit_overrides->len == 0) {
+        return FALSE;
+    }
+
+    prg = g_get_prgname();
+    if (!prg || !*prg) {
+        return FALSE;
+    }
+
+    prg_lower = g_ascii_strdown(prg, -1);
+
+    for (guint i = 0; i < scroll_unit_overrides->len; i++) {
+        ScrollUnitOverride *item = g_ptr_array_index(scroll_unit_overrides, i);
+        if (g_strcmp0(item->name, prg_lower) == 0) {
+            *out_unit = (orientation == GTK_ORIENTATION_HORIZONTAL) ? item->h_unit : item->v_unit;
+            g_free(prg_lower);
+            return (*out_unit > 0.0);
+        }
+    }
+
+    g_free(prg_lower);
+    return FALSE;
+}
+
 static gdouble
 get_scroll_unit (GtkScrolledWindow *sw,
                  GtkOrientation     orientation)
 {
   gdouble scroll_unit;
+
+  if (lookup_scroll_unit_override (orientation, &scroll_unit)) {
+    return scroll_unit;
+  }
 
 #ifndef GDK_WINDOWING_QUARTZ
   GtkScrolledWindowPrivate *priv = sw->priv;
