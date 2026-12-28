@@ -12367,7 +12367,7 @@ gtk_window_set_mnemonics_visible (GtkWindow *window,
 
   priv = window->priv;
 
-  setting = setting != FALSE;
+  setting = TRUE;
 
   if (priv->mnemonics_visible != setting)
     {
